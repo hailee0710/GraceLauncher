@@ -41,7 +41,9 @@ import com.galaxyrio.gracelauncher.data.icons.GraceButtonIcon
 import com.galaxyrio.gracelauncher.data.icons.isGraceButton
 import com.galaxyrio.gracelauncher.ui.LauncherActions
 import com.galaxyrio.gracelauncher.ui.LauncherUiState
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class DesignerPage { Single, All, Data }
 
@@ -65,6 +67,8 @@ internal fun IconDesignerSettings(
     val page = DesignerPage.entries.firstOrNull { it.name == pageName } ?: DesignerPage.Single
     val app = selectedKey?.let(uiState::findItem) ?: fallbackApp?.takeIf { it.key == selectedKey }
     val button = app?.isGraceButton == true
+    // The regular designer can also select the Grace icon. Only the dedicated editor auto-saves.
+    val buttonAppearance = onPositionAndSize != null
     val initial = initialDesignerChoice(uiState, app)
     var special by rememberSaveable(selectedKey, app?.key, stateSaver = DesignerChoiceSaver) { mutableStateOf(initial) }
     var specialBaseline by rememberSaveable(selectedKey, app?.key, stateSaver = DesignerChoiceSaver) { mutableStateOf(initial) }
@@ -76,13 +80,18 @@ internal fun IconDesignerSettings(
     var sourcePicker by rememberSaveable { mutableStateOf(false) }
     var colorPicker by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingAction by rememberSaveable { mutableStateOf<String?>(null) }
+    var changeSection by remember { mutableStateOf<(() -> Unit)?>(null) }
     var selection by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var saving by remember { mutableStateOf(false) }
     val specialChoice = special
     val bulkChoice = bulk
     val choice = if (page == DesignerPage.All) bulkChoice else specialChoice
     val design = choice.design ?: IconDesign()
-    val dirty = when (page) {
+    fun buttonIcon(icon: ItemIcon) = normalizedChoice(icon.copy(
+        design = (icon.design ?: GraceButtonIcon.defaults).copy(iconSize = 100)))
+    val dirty = if (buttonAppearance) {
+        app != null && buttonIcon(specialChoice) != buttonIcon(specialBaseline)
+    } else when (page) {
         DesignerPage.Single -> app != null && normalizedChoice(specialChoice) != normalizedChoice(specialBaseline)
         DesignerPage.All -> normalizedChoice(bulkChoice) != normalizedChoice(bulkBaseline)
         DesignerPage.Data -> false
@@ -97,11 +106,47 @@ internal fun IconDesignerSettings(
         pendingImages = emptyList()
         discarded.forEach { store.deleteImage(ItemIcon("image", it)) }
     }
+    suspend fun cleanButtonImports(kept: ItemIcon) {
+        if (pendingImages.isNotEmpty()) withContext(NonCancellable) {
+            cleanImports(kept.source.takeIf { kept.kind == "image" })
+        }
+    }
+    fun resetButton() {
+        if (saving || !dirty) return
+        val restored = specialBaseline
+        special = restored
+        if (pendingImages.isNotEmpty()) {
+            saving = true
+            scope.launch {
+                try { cleanButtonImports(restored) } finally { saving = false }
+            }
+        }
+    }
+    suspend fun saveButton(): Boolean {
+        if (saving) return false
+        val saved = buttonIcon(special)
+        val changed = saved != buttonIcon(specialBaseline)
+        if (!changed && pendingImages.isEmpty()) return true
+        saving = true
+        try {
+            if (changed) {
+                if (app == null || !actions.setItemIcon(app, saved)) {
+                    Toast.makeText(context, R.string.icon_edit_failed, Toast.LENGTH_LONG).show()
+                    return false
+                }
+                special = saved
+                specialBaseline = saved
+                specialSaved = true
+            }
+            // Reverting to the original icon may still leave unused imports.
+            cleanButtonImports(saved)
+            return true
+        } finally { saving = false }
+    }
     fun perform(target: String) {
         when {
-            target == "exit" -> scope.launch { cleanImports(); onBack() }
+            target == "exit" -> scope.launch { cleanImports(); (changeSection ?: onBack)() }
             target == "choose" -> onChooseApp()
-            target == "position" -> onPositionAndSize?.invoke()
             target.startsWith("page:") -> {
                 colorPicker = null; sourcePicker = false; selection = emptyList()
                 if (target == "page:Single" && !specialSaved) {
@@ -124,6 +169,10 @@ internal fun IconDesignerSettings(
         }
     }
     fun request(target: String) {
+        if (buttonAppearance) {
+            if (!saving && target == "position") scope.launch { if (saveButton()) onPositionAndSize() }
+            return
+        }
         if (saving || pendingAction != null) return
         if (dirty) pendingAction = target else perform(target)
     }
@@ -155,26 +204,39 @@ internal fun IconDesignerSettings(
             } finally { saving = false }
         }
     }
+    val exitButtonEditor = if (buttonAppearance) rememberSettingsEditorExit(onBack) { saveButton() } else null
     val back: () -> Unit = {
         if (!saving) when {
             sourcePicker -> sourcePicker = false
             colorPicker == "trayShadowColor" -> colorPicker = "trayShadow"
             colorPicker != null -> colorPicker = null
             page == DesignerPage.Data && selection.isNotEmpty() -> selection = emptyList()
+            exitButtonEditor != null -> exitButtonEditor()
             else -> request("exit")
         }
     }
-    // Own Back for every designer page so Android and the app bar use the same draft guard.
-    BackHandler(onBack = back)
-    val pending = pendingAction
+    BackHandler(enabled = !buttonAppearance || saving || sourcePicker || colorPicker != null, onBack = back)
+    if (!buttonAppearance) SettingsSectionChangeHandler { proceed ->
+        if (!saving && pendingAction == null) {
+            changeSection = proceed
+            request("exit")
+        }
+    }
+    fun cancelExit() {
+        if (!saving) {
+            pendingAction = null
+            changeSection = null
+        }
+    }
+    val pending = pendingAction.takeUnless { buttonAppearance }
     if (pending != null) AlertDialog(
-        onDismissRequest = { if (!saving) pendingAction = null },
+        onDismissRequest = ::cancelExit,
         title = { Text(stringResource(R.string.icon_designer_unsaved_title)) },
         text = { Text(stringResource(R.string.icon_designer_unsaved_message)) },
         confirmButton = { TextButton(onClick = { save(pending) }, enabled = !saving) { Text(stringResource(R.string.save)) } },
         dismissButton = {
             Row {
-                TextButton(onClick = { pendingAction = null }, enabled = !saving) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = ::cancelExit, enabled = !saving) { Text(stringResource(R.string.cancel)) }
                 TextButton(onClick = {
                     saving = true
                     scope.launch {
@@ -226,7 +288,10 @@ internal fun IconDesignerSettings(
         stringResource(if (onPositionAndSize != null) R.string.settings_grace_button_appearance else R.string.icon_designer_title),
         "icon_designer", back, previewEnabled = page != DesignerPage.Data,
         actions = {
-            if (page == DesignerPage.Data) {
+            if (buttonAppearance) {
+                SettingsResetAction(enabled = dirty && !saving, onClick = ::resetButton,
+                    modifier = Modifier.testTag("grace_button_appearance_reset"))
+            } else if (page == DesignerPage.Data) {
                 if (selection.isNotEmpty()) Text(selection.size.toString(), style = MaterialTheme.typography.labelLarge)
                 IconButton(onClick = {
                     val keys = selection.toSet()

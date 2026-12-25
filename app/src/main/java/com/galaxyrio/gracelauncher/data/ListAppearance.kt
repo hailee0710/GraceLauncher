@@ -39,7 +39,7 @@ data class FontLibrary(
 
 enum class AppNameVisibility { Both, Favorites, AppList, Neither }
 
-enum class RightScreen { Widget, AppList }
+enum class RightScreen { Widget, AppList, None }
 
 data class ListTextAppearance(val fontId: String? = null, val size: Int = 16, val color: IconColor? = null) {
     internal fun normalized(minSize: Int = 10) = copy(size = size.coerceIn(minSize, 32))
@@ -103,7 +103,7 @@ data class ListAppearance(
             AppNameVisibility.Neither -> false
         }
 
-    fun normalized() = copy(appSpacing = appSpacing.coerceIn(0, 64), sidePadding = sidePadding.coerceIn(8, 80),
+    fun normalized() = copy(appSpacing = appSpacing.coerceIn(0, 64), sidePadding = sidePadding.coerceIn(SidePaddingRange),
         iconNameGap = iconNameGap.coerceIn(0, 64), fontSize = fontSize.coerceIn(10, 32), alphabet = alphabet.normalized(),
         symbolHorizontalOffset = symbolHorizontalOffset.coerceIn(-16, 16),
         symbolText = symbolText.normalized(), notificationText = notificationText.normalized(),
@@ -135,6 +135,8 @@ data class ListAppearance(
     }.toString() }
 
     companion object {
+        val SidePaddingRange = 8..80
+
         fun decode(json: String?, hideFavoriteNames: Boolean = false): ListAppearance = runCatching {
             val value = JSONObject(json ?: "{}")
             val names = ListTextAppearance.decode(value, 16)

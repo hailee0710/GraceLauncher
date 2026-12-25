@@ -197,7 +197,7 @@ fun LauncherRoute(
     viewModel: LauncherViewModel,
     settingsOnly: Boolean = false,
     onCloseSettings: () -> Unit = {},
-    widgetEditRequest: Int = 0,
+    heightEditRequests: Flow<HeightTarget> = emptyFlow(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -419,8 +419,8 @@ fun LauncherRoute(
                 .putExtra(WidgetSetupActivity.EXTRA_CONFIGURE_ID, uiState.settings.homeLayout.widgetId))
         },
         removeWidget = viewModel::removeHomeWidget,
-        moveWidget = {
-            openSystemApp(Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_EDIT_WIDGET, true)
+        adjustHeight = { target ->
+            openSystemApp(Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_ADJUST_HEIGHT, target.name)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
         },
         refreshWeather = { viewModel.refreshWeather() },
@@ -661,7 +661,7 @@ fun LauncherRoute(
     } else {
         LauncherScreen(
             uiState = uiState,
-            widgetEditRequest = widgetEditRequest,
+            heightEditRequests = heightEditRequests,
             returnHomeRequests = viewModel.returnHomeRequests,
             preserveScreenOnReturn = { screenFlowPending || viewModel.privateSpaceController.state.value.authenticating },
             onCalendarHomeVisible = viewModel::setCalendarHomeVisible,
@@ -701,7 +701,7 @@ internal fun LauncherScreen(
     onToggleFavorite: (LauncherApp) -> Unit,
     actions: LauncherActions = LauncherActions(),
     initialDrawerOpen: Boolean = false,
-    widgetEditRequest: Int = 0,
+    heightEditRequests: Flow<HeightTarget> = emptyFlow(),
     onCalendarHomeVisible: (Boolean) -> Unit = {},
     preserveScreenOnReturn: () -> Boolean = { false },
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -709,6 +709,11 @@ internal fun LauncherScreen(
     val desktop = DesktopLayout.resolve(DpSize(maxWidth, maxHeight), uiState.settings.listAppearance, homeEnabled)
     val appsOnRight = desktop == DesktopLayout.HomeAndApps
     val widgetsOnRight = desktop == DesktopLayout.HomeAndWidgets
+    var heightTarget by rememberSaveable { mutableStateOf<HeightTarget?>(null) }
+    val editingHeight = heightTarget != null
+    val editingHome = heightTarget == HeightTarget.Home
+    val editingAppList = heightTarget == HeightTarget.AppList
+    val editingWidgetHeight = heightTarget == HeightTarget.WidgetScreen
     // drawerOpen only means a covering page. A pinned app list never hides or animates HOME.
     var drawerOpen by rememberSaveable(homeEnabled, appsOnRight) {
         mutableStateOf(!homeEnabled || (initialDrawerOpen && !appsOnRight))
@@ -717,7 +722,7 @@ internal fun LauncherScreen(
     // The feed is the page left of HOME, like Pixel Launcher's Discover. Pinned side
     // columns keep their two-pane geometry, so the feed page only joins the full-width pager.
     val feedPageEnabled = uiState.settings.feed.enabled && homeEnabled && !appsOnRight && !widgetsOnRight
-    val widgetPageEnabled = uiState.settings.widgetScreen.enabled && !widgetsOnRight
+    val widgetPageEnabled = (uiState.settings.widgetScreen.enabled || editingWidgetHeight) && !widgetsOnRight
     val pages = HomePages(feed = feedPageEnabled, widgets = widgetPageEnabled)
     val homePager = rememberPagerState(initialPage = pages.homeIndex) { pages.count }
     val pageScope = rememberCoroutineScope()
@@ -748,7 +753,6 @@ internal fun LauncherScreen(
     val searchTransition = buttonTransition?.takeIf { it.action == GraceButtonAction.Search }
     val drawerTransition = buttonTransition?.takeIf { it.action == GraceButtonAction.AppList }
     val searchQuery = rememberTextFieldState()
-    var editingHome by rememberSaveable { mutableStateOf(false) }
     var privateListOpen by remember { mutableStateOf(false) }
     var workListOpen by remember { mutableStateOf(false) }
     var privateSwipeAnchor by remember { mutableStateOf<Pair<Rect, Boolean>?>(null) }
@@ -759,7 +763,7 @@ internal fun LauncherScreen(
     val stackExpansion = remember { AppStackExpansion() }
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(windowFocused) { if (!windowFocused) stackExpansion.collapse() }
-    LaunchedEffect(drawerOpen, homePager.settledPage, overlay, systemActionAccess, editingHome, editingWidgetScreen, editingHomeContent) {
+    LaunchedEffect(drawerOpen, homePager.settledPage, overlay, systemActionAccess, heightTarget, editingWidgetScreen, editingHomeContent) {
         stackExpansion.collapse()
     }
     var popupGestureJob by remember { mutableStateOf<Job?>(null) }
@@ -923,10 +927,23 @@ internal fun LauncherScreen(
         // Favorites always open a popup, independently of the drawer's profile display mode.
         if (folderOpen && drawerOpen && uiState.settings.privateSpace.display != PrivateSpaceDisplay.Folder) overlay = null
     }
-    val screenActions = actions.copy(moveWidget = {
-        pageScope.launch { homePager.scrollToPage(pages.homeIndex) }
-        editingWidgetScreen = false; drawerOpen = false; selectedLetter = null; overlay = null; editingHome = true
-    })
+    // Both in-launcher settings and the standalone settings activity edit the live page.
+    val screenActions = actions.copy(adjustHeight = { heightTarget = it })
+    LaunchedEffect(heightEditRequests) {
+        heightEditRequests.collect { heightTarget = it }
+    }
+    LaunchedEffect(heightTarget, desktop, homeEnabled) {
+        if (!editingHeight) return@LaunchedEffect
+        editingWidgetScreen = false
+        selectedLetter = null
+        overlay = null
+        drawerOpen = editingAppList && !appsOnRight
+        homePager.scrollToPage(if (editingWidgetHeight && !widgetsOnRight) pages.widgetIndex ?: pages.homeIndex else pages.homeIndex)
+    }
+    fun finishHeightEdit() {
+        heightTarget = null
+        if (!homeEnabled) drawerOpen = true
+    }
     LaunchedEffect(listVisible, workFolder, uiState.settings.workProfile.display) {
         if (!listVisible || workFolder == null || uiState.settings.workProfile.display != PrivateSpaceDisplay.List) workListOpen = false
     }
@@ -942,7 +959,7 @@ internal fun LauncherScreen(
     val statusBarPull = rememberLauncherSystemBars(
         autoHide = uiState.settings.hideStatusBar && (!fullScreen || searching),
         darkIcons = darkSystemIcons,
-        allowPullDown = !fullScreen && !editingHome && !editingWidgetScreen && !editingHomeContent && overlay == null && buttonTransition == null,
+        allowPullDown = !fullScreen && !editingHeight && !editingWidgetScreen && !editingHomeContent && overlay == null && buttonTransition == null,
         darkNavigationIcons = when {
             isSettings && settingsBarBackground == SettingsSystemBarBackground.WallpaperWithBottomScrim ->
                 MaterialTheme.colorScheme.surfaceContainer.luminance() > 0.5f
@@ -962,7 +979,7 @@ internal fun LauncherScreen(
         redditPopupPost = null
         stackExpansion.collapse()
         popupGestureJob?.cancel()
-        drawerOpen = !latestUiState.settings.homeLayout.enabled; selectedLetter = null; overlay = null; editingHome = false
+        drawerOpen = !latestUiState.settings.homeLayout.enabled; selectedLetter = null; overlay = null; heightTarget = null
         editingWidgetScreen = false
         privateListOpen = false; workListOpen = false
         homePager.requestScrollToPage(pages.homeIndex)
@@ -971,7 +988,7 @@ internal fun LauncherScreen(
     ScreenPositionEffect(
         rememberPosition = uiState.settings.rememberScreenPosition.takeUnless { uiState.isLoadingSettings || uiState.settingsLoadFailed },
         preservePosition = {
-            preserveScreenOnReturn() || isSettings || editingHome || editingWidgetScreen || editingHomeContent || systemActionAccess ||
+            preserveScreenOnReturn() || isSettings || editingHeight || editingWidgetScreen || editingHomeContent || systemActionAccess ||
                 overlay is LauncherOverlay.Homepage || overlay is LauncherOverlay.EditPopup ||
                 overlay is LauncherOverlay.AppDetails || overlay is LauncherOverlay.Categories
         },
@@ -980,27 +997,21 @@ internal fun LauncherScreen(
     LaunchedEffect(returnHomeRequests) {
         returnHomeRequests.collect { closePopupToFeed -> returnHome(fromHomeIntent = closePopupToFeed) }
     }
-    LaunchedEffect(widgetEditRequest) {
-        if (widgetEditRequest > 0) {
-            homePager.scrollToPage(pages.homeIndex); editingWidgetScreen = false
-            drawerOpen = false; selectedLetter = null; overlay = null; editingHome = true
-        }
-    }
     LaunchedEffect(model.letters) {
         if (selectedLetter !in model.letters) selectedLetter = null
     }
-    BackHandler(enabled = buttonTransition == null && overlay != LauncherOverlay.Search && !(overlay == null && drawerOpen)) {
+    BackHandler(enabled = buttonTransition == null && overlay != LauncherOverlay.Search && (editingHeight || overlay != null || !drawerOpen)) {
         stackExpansion.collapse()
         when {
             overlay != null -> overlay = (overlay as? LauncherOverlay.AppDetails)?.returnTo
-            editingHome -> { editingHome = false; drawerOpen = !homeEnabled }
+            editingHeight -> finishHeightEdit()
             editingWidgetScreen -> editingWidgetScreen = false
             homePager.currentPage != pages.homeIndex -> { drawerOpen = !homeEnabled; pageScope.launch { homePager.animateScrollToPage(pages.homeIndex) } }
             selectedLetter != null -> selectedLetter = null
             else -> drawerOpen = !homeEnabled
         }
     }
-    BackHandler(enabled = buttonTransition == null && overlay == null && drawerOpen && !homeEnabled) {
+    BackHandler(enabled = buttonTransition == null && overlay == null && drawerOpen && !homeEnabled && !editingHeight) {
         stackExpansion.collapse()
         selectedLetter = null
         drawerState.requestScrollToItem(0)
@@ -1012,7 +1023,7 @@ internal fun LauncherScreen(
             selectedLetter = null
         },
     ) else 0f
-    PredictiveBackHandler(enabled = buttonTransition == null && overlay == null && drawerOpen && homeEnabled) { events ->
+    PredictiveBackHandler(enabled = buttonTransition == null && overlay == null && drawerOpen && homeEnabled && !editingHeight) { events ->
         try {
             events.collect { drawerBack.snapTo(it.progress) }
             drawerBack.animateTo(1f, tween(180))
@@ -1275,13 +1286,13 @@ internal fun LauncherScreen(
             }
             GraceButtonAction.WidgetScreen -> {
                 if (uiState.settings.widgetScreen.enabled) {
-                    drawerOpen = false; selectedLetter = null; overlay = null; editingHome = false
+                    drawerOpen = false; selectedLetter = null; overlay = null; heightTarget = null
                     pages.widgetIndex?.let { widget -> pageScope.launch { homePager.animateScrollToPage(widget) } }
                 } else overlay = LauncherOverlay.SettingsDestination("WidgetScreen")
             }
             GraceButtonAction.Feed -> {
                 if (feedPageEnabled) {
-                    drawerOpen = false; selectedLetter = null; overlay = null; editingHome = false
+                    drawerOpen = false; selectedLetter = null; overlay = null; heightTarget = null
                     pages.feedIndex?.let { feed -> pageScope.launch { homePager.animateScrollToPage(feed) } }
                 } else overlay = LauncherOverlay.SettingsDestination("FeedScreen")
             }
@@ -1433,7 +1444,7 @@ internal fun LauncherScreen(
       Box(Modifier.fillMaxSize().graceReveal(drawerTransition.takeUnless { wallpaperEffectsOnHome }, reveal = true)
           .background(wallpaperTint.copy(alpha = revealDimAlpha)))
       CompositionLocalProvider(LocalFontShadowEnabled provides true,
-          LocalLauncherInputEnabled provides (!fullScreen && !editingHome && drawerBackProgress == 0f && buttonTransition == null)) {
+          LocalLauncherInputEnabled provides (!fullScreen && !editingHeight && drawerBackProgress == 0f && buttonTransition == null)) {
       BoxWithConstraints(
         // Settings can reveal this retained page during a predictive root back.
         // It remains non-interactive and absent from accessibility while covered.
@@ -1486,7 +1497,7 @@ internal fun LauncherScreen(
               pages.isHome(homePager.currentPage) && !returningFromFeed ->
                   (feedPageEnabled && feedSettings.swipeToOpen) || (widgetPageEnabled && uiState.settings.widgetScreen.swipeToOpen)
               else -> true
-          } && !drawerOpen && overlay == null && !editingHome && !editingWidgetScreen && !editingHomeContent &&
+          } && !drawerOpen && overlay == null && !editingHeight && !editingWidgetScreen && !editingHomeContent &&
               buttonTransition == null && !systemActionAccess
           HorizontalPager(
             state = homePager, beyondViewportPageCount = 1,
@@ -1521,10 +1532,10 @@ internal fun LauncherScreen(
                 actions = actions,
                 onWidgetEditingChange = { editingHomeContent = it },
                 editingLayout = editingHome,
-                widgetInputEnabled = !drawerOpen && !editingWidgetScreen && overlay == null && buttonTransition == null && !systemActionAccess &&
+                widgetInputEnabled = !drawerOpen && !editingHeight && !editingWidgetScreen && overlay == null && buttonTransition == null && !systemActionAccess &&
                     pages.isHome(homePager.settledPage) && !homePager.isScrollInProgress,
                 onHomeGesture = { gesture, position ->
-                    if (!drawerOpen && overlay == null && !editingHome && !editingWidgetScreen && pages.isHome(homePager.currentPage) && !homePager.isScrollInProgress) {
+                    if (!drawerOpen && overlay == null && !editingHeight && !editingWidgetScreen && pages.isHome(homePager.currentPage) && !homePager.isScrollInProgress) {
                         val origin = GraceButtonOrigin(Rect(position.x - homeGestureRadius, position.y - homeGestureRadius,
                             position.x + homeGestureRadius, position.y + homeGestureRadius))
                         performGestureAction(uiState.settings.homeGestures.target(gesture), origin, fromButton = false)
@@ -1543,11 +1554,12 @@ internal fun LauncherScreen(
                 modifier = Modifier.weight(1f),
                 wideLayout = desktop.wide,
                 dualColumn = desktop == DesktopLayout.DualColumn,
+                blankOnRight = desktop == DesktopLayout.HomeAndBlank,
             )
            }
            if (pages.isWidget(page) || (widgetsOnRight && pages.isHome(page))) {
             CompositionLocalProvider(LocalHomeAnimationTarget provides false) {
-                if (!uiState.settings.widgetScreen.enabled) {
+                if (!uiState.settings.widgetScreen.enabled && !editingWidgetHeight) {
                     Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
                         androidx.compose.material3.FilledTonalButton(
                             onClick = { overlay = LauncherOverlay.SettingsDestination("WidgetScreen") },
@@ -1555,7 +1567,8 @@ internal fun LauncherScreen(
                     }
                 } else {
                     WidgetScreen(uiState, actions, statusBarHeight, bottomInset, editingWidgetScreen,
-                        enabled = !drawerOpen && !editingHome && !editingHomeContent && overlay == null && !systemActionAccess &&
+                        editingLayout = editingWidgetHeight,
+                        enabled = !drawerOpen && !editingHeight && !editingHomeContent && overlay == null && !systemActionAccess &&
                             buttonTransition == null && (widgetsOnRight || pages.isWidget(homePager.settledPage)) && !homePager.isScrollInProgress,
                         onEditingChange = { editingWidgetScreen = it },
                         onEdit = { editingWidgetScreen = false; overlay = LauncherOverlay.SettingsDestination("WidgetScreenEditor") },
@@ -1607,7 +1620,7 @@ internal fun LauncherScreen(
             notificationsFor = { uiState.notificationsFor(it, expanded = false) },
             folderNotificationPreviews = uiState::notificationPreviewsFor,
             appStackContent = { stack -> if (stack.isWidgetStack) com.galaxyrio.gracelauncher.ui.widgets.WidgetStack(stack, uiState,
-                  enabled = listVisible && !editingHome && overlay == null && !systemActionAccess && buttonTransition == null,
+                  enabled = listVisible && !editingHeight && overlay == null && !systemActionAccess && buttonTransition == null,
                 onLongPress = { editFolder(stack) }, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
             else AppStack(stack, uiState,
                   gestures = appListGestures, surface = AppStackSurface.Drawer,
@@ -1619,6 +1632,11 @@ internal fun LauncherScreen(
             dualColumn = desktop.dualColumnDrawer,
             selectedLetter = selectedLetter,
             topSpace = drawerTop,
+            editingLayout = editingAppList,
+            onTopOffsetChange = { offset -> actions.updateSettings {
+                val list = it.listAppearance
+                it.copy(listAppearance = list.copy(appList = list.appList.copy(topOffsetDp = offset)))
+            } },
             onLaunchApp = onLaunchApp,
             onAppDetails = { overlay = LauncherOverlay.AppDetails(it, fromAppList = true) },
             onAppShortcuts = openAppPopup,
@@ -1664,7 +1682,7 @@ internal fun LauncherScreen(
             tween(if (homePager.isScrollInProgress || editingWidgetScreen || editingHomeContent) 90 else 180), label = "pagingAlphabet",
         )
         val showHomeAlphabet = alphabet.showsOnHome(uiState.settings.hideAlphabet)
-        if (!editingHome) AlphabetRail(
+        if (!editingHeight) AlphabetRail(
             includeHome = homeEnabled,
             enabled = !homePager.isScrollInProgress && !editingWidgetScreen && !editingHomeContent,
             // Settings, search and other overlays sit on top of the rail and keep their own back swipe.
@@ -1711,11 +1729,11 @@ internal fun LauncherScreen(
         val effectiveGraceButton = if (onFeedPage) feedSettings.graceButton ?: uiState.settings.graceButton
             else uiState.settings.graceButton
         val showGraceButtonOnFeed = !onFeedPage || feedSettings.showGraceButton
-        if (!editingWidgetScreen && !editingHomeContent && ((!drawerOpen && editingHome) ||
+        if (!editingWidgetScreen && !editingHomeContent && (editingHeight ||
                 (showGraceButtonOnFeed && uiState.settings.graceButton.isVisible(drawerOpen)))) {
             val buttonBounds = uiState.settings.graceButton.layout.bounds(maxWidth.value, maxHeight.value,
                 statusBarHeight.value, bottomInset.value)
-            GraceButton(settings = effectiveGraceButton, editing = editingHome && !drawerOpen,
+            GraceButton(settings = effectiveGraceButton, editing = editingHeight,
                 size = buttonBounds.size.dp,
                 artwork = uiState.graceButtonApp?.icon.takeIf { GraceButtonIcon.key in uiState.itemIcons },
                 trayShadowDesign = uiState.graceButtonApp?.trayShadowDesign,
@@ -1724,7 +1742,7 @@ internal fun LauncherScreen(
                 hidden = searchTransition != null || drawerTransition != null,
                 heldOrigin = buttonTransition?.takeIf { it.action == GraceButtonAction.LockScreen && it.originIsButton }?.origin,
                 onGesture = { gesture, origin -> performGestureAction(effectiveGraceButton.target(gesture), origin) },
-                onFinishEditing = { editingHome = false },
+                onFinishEditing = ::finishHeightEdit,
                 modifier = Modifier.align(androidx.compose.ui.AbsoluteAlignment.TopLeft).absoluteOffset(x = buttonBounds.left.dp, y = buttonBounds.top.dp))
         }
       }

@@ -280,6 +280,8 @@
     <string name="icon_designer_shape_cookie">Keks mit n Seiten</string>
     <string name="icon_designer_cookie_sides">Keks · %1$d Seiten</string>
     <string name="icon_designer_color">Farbe</string>
+    <string name="settings_tab_colors">Farben</string>
+    <string name="settings_media_playback">Wiedergabe</string>
     <string name="icon_designer_tray_color">Farbe der Hintergrundfläche</string>
     <string name="icon_designer_symbol_color">Symbolfarbe</string>
     <string name="icon_designer_original_color">Originalfarbe</string>
@@ -382,7 +384,7 @@
     <string name="licenses_named_full_text">%1$s · Vollständiger Text</string>
     <string name="licenses_link_unavailable">Es ist keine App verfügbar, um diesen Link zu öffnen.</string>
     <!--  Clock style  -->
-<string name="clock_style_apply">Anwenden</string>
+    <string name="settings_reset_to_saved">Auf die zuletzt gespeicherten Einstellungen zurücksetzen</string>
     <string name="clock_layout">Uhrenlayout</string>
     <string name="clock_single_line">Einzeilig</string>
     <string name="clock_two_lines">Zweizeilig</string>
@@ -635,6 +637,7 @@
     <string name="list_color_default">Nutzt die Farbe des Hintergrundbildes</string>
     <string name="list_show_names">App-Namen anzeigen</string>
     <string name="list_names_in_folders">Auch innerhalb von Ordnern anwenden</string>
+    <string name="desktop_show_folder_names">App-Namen in Ordnern anzeigen</string>
     <string name="icon_dot_color_custom">Benutzerdefiniert</string>
     <string name="icon_suggestion_list">Liste</string>
     <string name="icon_suggestion_power">Ein-/Ausschalter</string>
@@ -839,7 +842,6 @@
     <string name="media_progress_style_wavy">Wellig</string>
     <string name="media_progress_style_circular">Kreisförmig</string>
     <string name="media_progress">Fortschrittsbalken</string>
-    <string name="media_unsaved_message">Die Media-Player-Änderungen wurden nicht gespeichert.</string>
     <string name="restart_launcher">Launcher neustarten</string>
     <string name="remove_shortcut">Verknüpfung entfernen</string>
     <string name="remove_shortcut_failed">Konnte Verknüpfung nicht entfernen. Sicherstellen, dass Grace als Standard-Launcher gesetzt und das Profil entsperrt ist. Danach erneut versuchen.</string>

@@ -11,32 +11,33 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.galaxyrio.gracelauncher.platform.LauncherAppTransitions
+import com.galaxyrio.gracelauncher.ui.HeightTarget
 import com.galaxyrio.gracelauncher.ui.LauncherAppTheme
 import com.galaxyrio.gracelauncher.ui.LauncherRoute
 import com.galaxyrio.gracelauncher.ui.LauncherViewModel
 import com.galaxyrio.gracelauncher.ui.components.LocalAppTransitions
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val launcherViewModel: LauncherViewModel by viewModels()
-    private var widgetEditRequest by mutableIntStateOf(0)
+    private val heightEdits = Channel<HeightTarget>(Channel.CONFLATED)
+    private val heightEditRequests = heightEdits.receiveAsFlow()
     private val appTransitions by lazy { LauncherAppTransitions(this, lifecycleScope) }
     /** True from the moment this activity is stopped until it is fully resumed again. */
     private var wasStopped = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (intent.getBooleanExtra(EXTRA_EDIT_WIDGET, false)) { widgetEditRequest++; intent.removeExtra(EXTRA_EDIT_WIDGET) }
+        handleHeightRequest(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -57,7 +58,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             CompositionLocalProvider(LocalAppTransitions provides appTransitions) {
                 LauncherAppTheme(launcherViewModel) {
-                    LauncherRoute(viewModel = launcherViewModel, widgetEditRequest = widgetEditRequest)
+                    LauncherRoute(viewModel = launcherViewModel, heightEditRequests = heightEditRequests)
                 }
             }
         }
@@ -82,7 +83,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_EDIT_WIDGET, false)) { widgetEditRequest++; intent.removeExtra(EXTRA_EDIT_WIDGET) }
+        handleHeightRequest(intent)
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
             // Only a HOME press while this activity is already in front may dismiss an
             // open post popup back to the feed. Coming from another app always resets HOME.
@@ -108,5 +109,18 @@ class MainActivity : ComponentActivity() {
         return super.dispatchTouchEvent(event)
     }
 
-    companion object { const val EXTRA_EDIT_WIDGET = "editHomeWidget" }
+    private fun handleHeightRequest(intent: Intent) {
+        val name = intent.getStringExtra(EXTRA_ADJUST_HEIGHT)
+        val target = HeightTarget.entries.firstOrNull { it.name == name }
+            ?: HeightTarget.Home.takeIf { intent.getBooleanExtra(EXTRA_EDIT_WIDGET, false) }
+            ?: return
+        intent.removeExtra(EXTRA_ADJUST_HEIGHT)
+        intent.removeExtra(EXTRA_EDIT_WIDGET)
+        heightEdits.trySend(target)
+    }
+
+    companion object {
+        const val EXTRA_EDIT_WIDGET = "editHomeWidget"
+        const val EXTRA_ADJUST_HEIGHT = "adjustHeight"
+    }
 }
