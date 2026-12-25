@@ -46,6 +46,10 @@ python third_party/fonts/verify_fonts.py     # offline check of vendored fonts (
 - `R.raw.aboutlibraries` is generated at build time by the AboutLibraries plugin (offline mode) and is not committed. `res/raw/settings_*_licenses.txt` are static notices kept by `res/raw/keep.xml`.
 - The app is offline except for the opt-in built-in web feed, which uses `INTERNET` to load Google Discover in a WebView and stores its sign-in cookies locally. Native feed providers use binder IPC only.
 
+## Memory
+
+Keep repository notes in `NOTES.md` at the repo root, newest entry first: what was asked, what changed, how it was verified, and what stays open. Do not store this repository's summaries in `~/.config/opencode/memory/`.
+
 ## Release
 
 Bump `versionCode`/`versionName` in `app/build.gradle.kts`, add the entry to `CHANGELOG.md` and to `fastlane/metadata/android/{en-US,zh-CN}/changelogs/<versionCode>.txt`, and tag `v<versionName>`.
