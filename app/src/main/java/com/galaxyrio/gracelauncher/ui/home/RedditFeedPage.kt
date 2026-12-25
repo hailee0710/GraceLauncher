@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -46,6 +47,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -101,6 +103,9 @@ internal fun RedditFeedPage(
     headerTextScale: Float = 1.25f,
     /** Bumped by the launcher's own refresh action: reload now, ignoring the keep time. */
     forceReloadRequest: Int = 0,
+    /** Selected post gets a full-screen popup; owned by the launcher so HOME can dismiss it. */
+    selectedPost: RedditPost? = null,
+    onSelectedPostChange: (RedditPost?) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -123,7 +128,6 @@ internal fun RedditFeedPage(
     var failed by remember { mutableStateOf(false) }
     var expired by remember { mutableStateOf(false) }
     var showLogin by remember { mutableStateOf(false) }
-    var selectedPost by remember { mutableStateOf<RedditPost?>(null) }
     var playingId by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
@@ -276,7 +280,12 @@ internal fun RedditFeedPage(
                 if (pid != null && posts.isNotEmpty() && pid !in visible) playingId = null
             }
     }
-    LaunchedEffect(active) { if (!active) playingId = null }
+    LaunchedEffect(active, selectedPost) {
+        if (!active) {
+            playingId = null
+            if (selectedPost != null) onSelectedPostChange(null)
+        }
+    }
     LaunchedEffect(selectedPost) { if (selectedPost != null) playingId = null }
     var handledBackToTop by remember { mutableIntStateOf(backToTopRequest) }
     LaunchedEffect(backToTopRequest) {
@@ -292,8 +301,8 @@ internal fun RedditFeedPage(
     selectedPost?.let { post ->
         RedditPostPopup(
             post = post,
-            onDismiss = { selectedPost = null },
-            onSignInRequired = { selectedPost = null; showLogin = true },
+            onDismiss = { onSelectedPostChange(null) },
+            onSignInRequired = { onSelectedPostChange(null); showLogin = true },
         )
     }
 
@@ -353,14 +362,17 @@ internal fun RedditFeedPage(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(visiblePosts, key = { it.id }) { post ->
+                        val isRead = post.id in readIds
                         RedditPostCard(
                             post = post,
                             playing = playingId == post.id,
-                            read = readMode == RedditReadMode.GrayOut && post.id in readIds,
+                            read = readMode == RedditReadMode.GrayOut && isRead,
+                            markedRead = isRead,
+                            onMarkRead = { readStore.markRead(post.id) },
                             onPlay = { playingId = post.id },
                             onOpen = {
                                 readStore.markRead(post.id)
-                                selectedPost = post
+                                onSelectedPostChange(post)
                             },
                         )
                     }
@@ -508,7 +520,15 @@ private fun RedditMessageCard(title: String, body: String, action: String, tag: 
 }
 
 @Composable
-private fun RedditPostCard(post: RedditPost, playing: Boolean, read: Boolean, onPlay: () -> Unit, onOpen: () -> Unit) {
+private fun RedditPostCard(
+    post: RedditPost,
+    playing: Boolean,
+    read: Boolean,
+    markedRead: Boolean,
+    onMarkRead: () -> Unit,
+    onPlay: () -> Unit,
+    onOpen: () -> Unit,
+) {
     Surface(
         onClick = onOpen,
         shape = RoundedCornerShape(24.dp),
@@ -595,6 +615,26 @@ private fun RedditPostCard(post: RedditPost, playing: Boolean, read: Boolean, on
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(start = 12.dp),
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(
+                    onClick = onMarkRead,
+                    enabled = !markedRead,
+                    modifier = Modifier.testTag("reddit_mark_read_${post.id}"),
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ms_check),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.size(4.dp))
+                    Text(
+                        stringResource(
+                            if (markedRead) R.string.feed_reddit_marked_read
+                            else R.string.feed_reddit_mark_read,
+                        ),
                     )
                 }
             }

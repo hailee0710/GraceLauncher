@@ -18,7 +18,6 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.platform.app.InstrumentationRegistry
 import com.galaxyrio.gracelauncher.ui.ScreenPositionEffect
-import kotlinx.coroutines.delay
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -57,8 +56,6 @@ class ScreenPositionEffectTest {
         compose.setContent {
             CompositionLocalProvider(LocalContext provides context, LocalLifecycleOwner provides owner) {
                 ScreenPositionEffect(rememberPosition, { preserve }) {
-                    // Returning a pager can suspend; consuming the request must not cancel it.
-                    delay(20)
                     returns++
                 }
             }
@@ -68,6 +65,14 @@ class ScreenPositionEffectTest {
     private fun moveTo(state: Lifecycle.State) {
         compose.runOnIdle { owner.lifecycle.currentState = state }
         compose.waitForIdle()
+    }
+
+    @Test fun returningFromAnAppReturnsHomeOnResumeBeforeDrawing() {
+        show()
+        moveTo(Lifecycle.State.CREATED)
+        compose.runOnIdle { assertEquals(0, returns) }
+        moveTo(Lifecycle.State.RESUMED)
+        compose.runOnIdle { assertEquals(1, returns) }
     }
 
     @Test fun returningFromAnAppReturnsHomeOnce() {

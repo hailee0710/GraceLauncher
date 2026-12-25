@@ -101,6 +101,7 @@ import com.galaxyrio.gracelauncher.data.icons.GraceButtonIcon
 import com.galaxyrio.gracelauncher.data.LauncherFolder
 import com.galaxyrio.gracelauncher.data.FeedSource
 import com.galaxyrio.gracelauncher.data.GoogleAppPackage
+import com.galaxyrio.gracelauncher.platform.RedditPost
 import com.galaxyrio.gracelauncher.data.PopupGesture
 import com.galaxyrio.gracelauncher.data.notifications.AppNotification
 import com.galaxyrio.gracelauncher.data.LauncherShortcut
@@ -693,7 +694,7 @@ fun LauncherRoute(
 @Composable
 internal fun LauncherScreen(
     uiState: LauncherUiState,
-    returnHomeRequests: Flow<Unit> = emptyFlow(),
+    returnHomeRequests: Flow<Boolean> = emptyFlow(),
     onDateClick: () -> Unit,
     onClockClick: () -> Unit,
     onLaunchApp: (LauncherApp) -> Unit,
@@ -739,6 +740,7 @@ internal fun LauncherScreen(
         selectedLetter = null
     }
     var overlay by remember { mutableStateOf<LauncherOverlay?>(null) }
+    var redditPopupPost by remember { mutableStateOf<RedditPost?>(null) }
     var systemActionAccess by rememberSaveable { mutableStateOf(false) }
     var buttonTransition by remember { mutableStateOf<GraceButtonTransition?>(null) }
     var instantButtonEntrance by remember { mutableStateOf(false) }
@@ -949,13 +951,21 @@ internal fun LauncherScreen(
         },
     )
 
-    suspend fun returnHome() {
+    fun returnHome(fromHomeIntent: Boolean = false) {
+        // A HOME press while a post popup is open returns to that feed page.
+        // Leaving for another app (ScreenPositionEffect) always resets fully to HOME,
+        // so coming back via HOME lands on the homescreen, never the feed.
+        if (fromHomeIntent && redditPopupPost != null) {
+            redditPopupPost = null
+            return
+        }
+        redditPopupPost = null
         stackExpansion.collapse()
         popupGestureJob?.cancel()
         drawerOpen = !latestUiState.settings.homeLayout.enabled; selectedLetter = null; overlay = null; editingHome = false
         editingWidgetScreen = false
         privateListOpen = false; workListOpen = false
-        homePager.scrollToPage(pages.homeIndex)
+        homePager.requestScrollToPage(pages.homeIndex)
         if (buttonTransition?.lockCommitted != true) buttonTransition = null
     }
     ScreenPositionEffect(
@@ -968,7 +978,7 @@ internal fun LauncherScreen(
         onReturnHome = { returnHome() },
     )
     LaunchedEffect(returnHomeRequests) {
-        returnHomeRequests.collect { returnHome() }
+        returnHomeRequests.collect { closePopupToFeed -> returnHome(fromHomeIntent = closePopupToFeed) }
     }
     LaunchedEffect(widgetEditRequest) {
         if (widgetEditRequest > 0) {
@@ -1304,6 +1314,9 @@ internal fun LauncherScreen(
     val shadeBlur = rememberNotificationShadeBlur(popupSettings, visible = !fullScreen &&
         buttonTransition == null && drawerTransition == null, stack = uiState.settings.listAppearance.appStack)
     val feedSettings = uiState.settings.feed
+    LaunchedEffect(feedSettings.source, feedPageEnabled) {
+        if (!feedPageEnabled || feedSettings.source != FeedSource.Reddit) redditPopupPost = null
+    }
     var autoWebFallback by rememberSaveable(feedSettings.source, feedSettings.providerPackage, feedPageEnabled) {
         mutableStateOf(false)
     }
@@ -1573,6 +1586,8 @@ internal fun LauncherScreen(
                 },
                 redditReadMode = feedSettings.redditReadMode,
                 redditHeaderTextScale = feedSettings.redditHeaderTextSizePercent / 100f,
+                redditSelectedPost = redditPopupPost,
+                onRedditSelectedPostChange = { redditPopupPost = it },
                 onSwipeHome = {
                     if (!homePager.isScrollInProgress && pages.isFeed(homePager.currentPage)) {
                         pageScope.launch { homePager.animateScrollToPage(pages.homeIndex) }

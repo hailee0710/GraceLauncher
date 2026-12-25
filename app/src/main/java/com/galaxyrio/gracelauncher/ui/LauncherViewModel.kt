@@ -423,7 +423,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val searchShortcutApps: StateFlow<Map<String, List<IndexedSearchShortcut>>> = searchIndex.items
     private var searchStyle: List<Any?>? = null
 
-    private val _returnHomeRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val _returnHomeRequests = MutableSharedFlow<Boolean>(extraBufferCapacity = 1)
     val returnHomeRequests = _returnHomeRequests.asSharedFlow()
 
     private var appLoadJob: Job? = null
@@ -1989,7 +1989,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         (state.favoriteOrder + state.favoriteItems.map(LauncherApp::key)).distinct()
     }
 
-    fun requestReturnHome() {
-        _returnHomeRequests.tryEmit(Unit)
+    fun requestReturnHome(closePopupToFeed: Boolean = false) {
+        _returnHomeRequests.tryEmit(closePopupToFeed)
     }
 }

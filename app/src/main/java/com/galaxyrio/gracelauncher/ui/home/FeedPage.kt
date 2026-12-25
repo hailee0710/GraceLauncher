@@ -114,6 +114,9 @@ internal fun FeedPage(
     onRedditSortChange: (com.galaxyrio.gracelauncher.data.RedditSort) -> Unit = {},
     redditReadMode: com.galaxyrio.gracelauncher.data.RedditReadMode = com.galaxyrio.gracelauncher.data.RedditReadMode.Show,
     redditHeaderTextScale: Float = 1.25f,
+    /** Selected Reddit post lives above the pager so HOME can dismiss it synchronously. */
+    redditSelectedPost: com.galaxyrio.gracelauncher.platform.RedditPost? = null,
+    onRedditSelectedPostChange: (com.galaxyrio.gracelauncher.platform.RedditPost?) -> Unit = {},
     /** Swipe on the feed page toward HOME (used by the web feed WebView). */
     onSwipeHome: () -> Unit = {},
 ) {
@@ -140,6 +143,8 @@ internal fun FeedPage(
             readMode = redditReadMode,
             headerTextScale = redditHeaderTextScale,
             forceReloadRequest = refreshRequest,
+            selectedPost = redditSelectedPost,
+            onSelectedPostChange = onRedditSelectedPostChange,
         )
         return@Box
     }

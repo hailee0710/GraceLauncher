@@ -31,6 +31,8 @@ class MainActivity : ComponentActivity() {
     private val launcherViewModel: LauncherViewModel by viewModels()
     private var widgetEditRequest by mutableIntStateOf(0)
     private val appTransitions by lazy { LauncherAppTransitions(this, lifecycleScope) }
+    /** True from the moment this activity is stopped until it is fully resumed again. */
+    private var wasStopped = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,12 +69,26 @@ class MainActivity : ComponentActivity() {
         launcherViewModel.refreshOnResume()
     }
 
+    override fun onPostResume() {
+        super.onPostResume()
+        wasStopped = false
+    }
+
+    override fun onStop() {
+        wasStopped = true
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra(EXTRA_EDIT_WIDGET, false)) { widgetEditRequest++; intent.removeExtra(EXTRA_EDIT_WIDGET) }
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
-            launcherViewModel.requestReturnHome()
+            // Only a HOME press while this activity is already in front may dismiss an
+            // open post popup back to the feed. Coming from another app always resets HOME.
+            launcherViewModel.requestReturnHome(
+                closePopupToFeed = !wasStopped && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED),
+            )
             appTransitions.onHomeIntent(intent)
         }
     }
