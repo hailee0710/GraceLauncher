@@ -32,7 +32,7 @@ class SettingsDirectoryTest {
     @Test fun layoutsKeepTabletAndUnfinishedScreensDiscoverable() {
         val layouts = sections.single { it.title == R.string.settings_pages_layout }
         assertTrue(layouts.entries.any { it.page == SettingsPage.TabletsFoldables })
-        assertEquals(setOf(SettingsPage.FeedScreen, SettingsPage.StatusScreen),
+        assertEquals(setOf(SettingsPage.StatusScreen),
             layouts.entries.filter { it.summary == R.string.settings_coming_soon }.map { it.page }.toSet())
     }
 

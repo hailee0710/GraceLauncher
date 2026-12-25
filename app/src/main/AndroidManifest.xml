@@ -2,10 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Media3's network observer is unused; exclude its transitive permission. -->
-    <uses-permission
-        android:name="android.permission.ACCESS_NETWORK_STATE"
-        tools:node="remove" />
+    <!-- Only the built-in web feed uses the network; everything else stays offline. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="org.tasks.permission.READ_TASKS" />
@@ -32,6 +31,10 @@
         <provider android:authorities="org.tasks.api" />
         <package android:name="org.tasks" />
         <package android:name="org.breezyweather" />
+        <!-- Feed providers answer the Launcher3 overlay protocol. -->
+        <intent>
+            <action android:name="com.android.launcher3.WINDOW_OVERLAY" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

@@ -5,7 +5,9 @@ private val russianLatin = listOf(
     "a", "b", "v", "g", "d", "e", "yo", "zh", "z", "i", "y", "k", "l", "m", "n", "o",
     "p", "r", "s", "t", "u", "f", "kh", "ts", "ch", "sh", "shch", "", "y", "", "e", "yu", "ya",
 )
-private val cyrillicRuns = Regex("[\\p{IsCyrillic}\\p{M}]+")
+// Android 9's regex engine rejects script properties such as \p{IsCyrillic}; list the
+// Cyrillic blocks explicitly so Romanization also works there. Combining marks stay.
+private val cyrillicRuns = Regex("[\\u0400-\\u052F\\u2DE0-\\u2DFF\\uA640-\\uA69F\\u1C80-\\u1C8F\\p{M}]+")
 
 /**
  * Readable Russian romanization, including on Android 9, before ICU loses distinctions such as

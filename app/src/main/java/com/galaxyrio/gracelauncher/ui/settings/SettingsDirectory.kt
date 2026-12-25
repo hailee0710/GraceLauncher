@@ -13,7 +13,7 @@ internal enum class SettingsPage {
     Calendar, CalendarSources, CalendarApp, TasksOrg, TaskLists, Weather, WeatherApp, AgendaAppearance,
     MediaPlayer, MediaPlayerApp, MediaPlayerAppearance,
     Search, SearchScope, ShortcutSearch, SearchAppearance,
-    GraceButton, GraceButtonAppearance, GraceButtonPosition, GraceAction, GraceApp, GraceShortcut, GraceFolder,
+    GraceButton, GraceButtonAppearance, GraceButtonPosition, GraceAction, GraceApp, GraceShortcut, GraceFolder, FeedGraceButton,
     ShortcutsFolders, PopupNotifications, NotificationAppearance, ListPopupGestures, InsidePopupGestures,
 
     AppCategories, CategoryEditor, Groups, Folders, FolderEditor, AppStacks, AppStackAppearance, AppStackGestures,
@@ -40,7 +40,7 @@ internal fun settingsDirectory(showLanguage: Boolean): List<SettingsSection> = l
         SettingsEntry(SettingsPage.HomeScreen, R.string.settings_home_screen, LauncherSymbol.Home),
         SettingsEntry(SettingsPage.AppListSettings, R.string.settings_folder_app_list, LauncherSymbol.Apps),
         SettingsEntry(SettingsPage.WidgetScreen, R.string.widget_screen_title, LauncherSymbol.Widgets),
-        SettingsEntry(SettingsPage.FeedScreen, R.string.settings_feed_screen, LauncherSymbol.Category, R.string.settings_coming_soon),
+        SettingsEntry(SettingsPage.FeedScreen, R.string.settings_feed_screen, LauncherSymbol.Category),
         SettingsEntry(SettingsPage.StatusScreen, R.string.settings_status_screen, LauncherSymbol.Notifications, R.string.settings_coming_soon),
         SettingsEntry(SettingsPage.TabletsFoldables, R.string.settings_tablets_foldables, LauncherSymbol.SplitscreenLandscape),
     )),

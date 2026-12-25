@@ -1,0 +1,12 @@
+.git
+.gradle
+.kotlin
+.idea
+app/build
+build
+docker-out
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore

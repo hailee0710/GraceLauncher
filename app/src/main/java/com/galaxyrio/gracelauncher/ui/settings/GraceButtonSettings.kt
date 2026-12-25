@@ -26,6 +26,7 @@ import com.galaxyrio.gracelauncher.R
 import com.galaxyrio.gracelauncher.data.GraceButtonAction
 import com.galaxyrio.gracelauncher.data.GraceButtonGesture
 import com.galaxyrio.gracelauncher.data.GraceButtonTarget
+import com.galaxyrio.gracelauncher.data.LauncherSettings
 import com.galaxyrio.gracelauncher.platform.GraceSystemActions
 import com.galaxyrio.gracelauncher.ui.LauncherActions
 import com.galaxyrio.gracelauncher.ui.LauncherUiState
@@ -107,15 +108,27 @@ internal fun GraceButtonSettingsScreen(uiState: LauncherUiState, actions: Launch
     }
 }
 
+/** The gesture target for a context: the feed page's own button when [onFeed], else home/main. */
+internal fun LauncherSettings.graceTarget(home: Boolean, onFeed: Boolean, gesture: GraceButtonGesture): GraceButtonTarget =
+    if (onFeed) feed.graceButton?.target(gesture) ?: graceButton.target(gesture)
+    else gestureSettings(home).target(gesture)
+
+/** Writes a gesture target for a context; see [graceTarget]. */
+internal fun LauncherSettings.withGraceTarget(
+    home: Boolean, onFeed: Boolean, gesture: GraceButtonGesture, target: GraceButtonTarget,
+): LauncherSettings =
+    if (onFeed) copy(feed = feed.copy(graceButton = (feed.graceButton ?: graceButton).withTarget(gesture, target)))
+    else withGestureSettings(home) { it.withTarget(gesture, target) }
+
 @Composable
 internal fun GraceButtonActionSettings(gesture: GraceButtonGesture, uiState: LauncherUiState, actions: LauncherActions,
-    onBack: () -> Unit, home: Boolean = false, onChooseTarget: (GraceButtonAction) -> Unit) {
-    val target = uiState.settings.gestureSettings(home).target(gesture)
+    onBack: () -> Unit, home: Boolean = false, onFeed: Boolean = false, onChooseTarget: (GraceButtonAction) -> Unit) {
+    val target = uiState.settings.graceTarget(home, onFeed, gesture)
     var websiteDialog by rememberSaveable { mutableStateOf(false) }
     var accessDialog by rememberSaveable { mutableStateOf(false) }
     val options = GraceButtonAction.entries.filterNot { it == GraceButtonAction.Disabled }
     fun select(choice: GraceButtonTarget) {
-        actions.updateSettings { it.withGestureSettings(home) { settings -> settings.withTarget(gesture, choice) } }
+        actions.updateSettings { it.withGraceTarget(home, onFeed, gesture, choice) }
         if (choice.action.requiresAccessibility(uiState.settings.preferNonAccessibility) && !GraceSystemActions.hasAccessibility) accessDialog = true
     }
     SettingsScaffold(stringResource(if (home && gesture == GraceButtonGesture.DoubleTap) R.string.home_gesture_double_tap else gesture.labelRes), "grace_action_page", onBack) { padding ->
@@ -153,6 +166,70 @@ internal fun GraceButtonActionSettings(gesture: GraceButtonGesture, uiState: Lau
     if (accessDialog) GraceSystemAccessDialog { accessDialog = false }
 }
 
+/**
+ * The Grace button gestures used while the feed page is open. Turning the
+ * separate actions off stores null and the button follows the main settings;
+ * turning them on starts from a copy of the main button's current gestures.
+ */
+@Composable
+internal fun FeedGraceButtonSettingsScreen(uiState: LauncherUiState, actions: LauncherActions,
+    onBack: () -> Unit, onChooseGesture: (GraceButtonGesture) -> Unit) {
+    val separate = uiState.settings.feed.graceButton
+    SettingsScaffold(stringResource(R.string.feed_grace_button_feed_title), "feed_grace_button_page", onBack) { padding ->
+        SettingsList(padding) {
+            item {
+                SettingsToggleItem(stringResource(R.string.feed_grace_button_separate),
+                    stringResource(R.string.feed_grace_button_separate_summary),
+                    separate != null, 0, 1, "feed_grace_separate") { on ->
+                    actions.updateSettings { settings ->
+                        settings.copy(feed = settings.feed.copy(
+                            graceButton = if (on) settings.graceButton else null))
+                    }
+                }
+            }
+            if (separate == null) {
+                item {
+                    Text(stringResource(R.string.feed_grace_button_feed_note),
+                        Modifier.padding(start = 4.dp, end = 4.dp, top = 16.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                item { SettingsHeading(stringResource(R.string.popup_gestures_heading)) }
+                val gestures = GraceButtonGesture.buttonGestures
+                gestures.forEachIndexed { index, gesture ->
+                    item {
+                        val target = separate.target(gesture)
+                        val title = stringResource(gesture.labelRes)
+                        SettingsActionItem(title,
+                            if (target.active) target.summary(uiState) else stringResource(R.string.grace_button_disabled),
+                            index, gestures.size, "feed_grace_gesture:${gesture.name}",
+                            trailing = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    VerticalDivider(Modifier.height(32.dp))
+                                    Switch(target.active, onCheckedChange = { enabled ->
+                                        actions.updateSettings { settings ->
+                                            settings.withGraceTarget(false, true, gesture,
+                                                separate.target(gesture).let { current ->
+                                                    val action = if (current.action != GraceButtonAction.Disabled) current.action
+                                                        else if (gesture == GraceButtonGesture.LongPress) GraceButtonAction.Settings
+                                                        else GraceButtonAction.Search
+                                                    current.copy(action = action, enabled = enabled)
+                                                })
+                                        }
+                                    }, enabled = LocalSettingsStorageState.current.canEdit,
+                                        modifier = Modifier.padding(start = 16.dp)
+                                            .testTag("feed_grace_gesture_switch:${gesture.name}")
+                                            .semantics { contentDescription = title })
+                                }
+                            }) { onChooseGesture(gesture) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun GraceWebsiteDialog(initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var text by rememberSaveable { mutableStateOf(initial) }
@@ -175,7 +252,7 @@ private fun GraceWebsiteDialog(initial: String, onDismiss: () -> Unit, onSave: (
 }
 
 @Composable
-private fun GraceButtonTarget.summary(uiState: LauncherUiState): String = when (action) {
+internal fun GraceButtonTarget.summary(uiState: LauncherUiState): String = when (action) {
     GraceButtonAction.App, GraceButtonAction.Shortcut -> itemKey?.let { uiState.findItem(it)?.label }
         ?: stringResource(R.string.popup_item_unavailable)
     GraceButtonAction.Folder -> uiState.folders.firstOrNull { it.key == itemKey }?.name
@@ -184,7 +261,7 @@ private fun GraceButtonTarget.summary(uiState: LauncherUiState): String = when (
     else -> stringResource(action.labelRes)
 }
 
-private val GraceButtonAction.labelRes: Int get() = when (this) {
+internal val GraceButtonAction.labelRes: Int get() = when (this) {
     GraceButtonAction.App -> R.string.grace_button_open_app
     GraceButtonAction.Shortcut -> R.string.grace_button_open_shortcut
     GraceButtonAction.Folder -> R.string.open_folder
@@ -194,6 +271,9 @@ private val GraceButtonAction.labelRes: Int get() = when (this) {
     GraceButtonAction.LockScreen -> R.string.grace_button_lock_screen
     GraceButtonAction.AppList -> R.string.grace_button_open_app_list
     GraceButtonAction.WidgetScreen -> R.string.widget_screen_open
+    GraceButtonAction.Feed -> R.string.grace_button_feed
+    GraceButtonAction.BackToTop -> R.string.grace_button_back_to_top
+    GraceButtonAction.RefreshFeed -> R.string.grace_button_refresh_feed
     GraceButtonAction.Notifications -> R.string.grace_button_notifications
     GraceButtonAction.QuickSettings -> R.string.grace_button_quick_settings
     GraceButtonAction.Assistant -> R.string.grace_button_assistant

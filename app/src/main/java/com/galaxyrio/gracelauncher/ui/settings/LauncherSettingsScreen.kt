@@ -196,11 +196,11 @@ fun LauncherSettingsScreen(
             val isGraceAction = page in listOf(SettingsPage.GraceAction, SettingsPage.GraceApp, SettingsPage.GraceShortcut, SettingsPage.GraceFolder)
             val isCategoryEditor = page == SettingsPage.CategoryEditor
             composable(
-                route = when { isEditor -> "FolderEditor/{folderId}"; isCategoryEditor -> "CategoryEditor/{categoryId}"; isGraceAction -> "${page.name}/{gesture}?home={home}"; else -> page.name },
+                route = when { isEditor -> "FolderEditor/{folderId}"; isCategoryEditor -> "CategoryEditor/{categoryId}"; isGraceAction -> "${page.name}/{gesture}?home={home}&feed={feed}"; else -> page.name },
                 arguments = when {
                     isEditor -> listOf(navArgument("folderId") { type = NavType.StringType })
                     isCategoryEditor -> listOf(navArgument("categoryId") { type = NavType.StringType })
-                    isGraceAction -> listOf(navArgument("gesture") { type = NavType.StringType }, navArgument("home") { type = NavType.BoolType; defaultValue = false })
+                    isGraceAction -> listOf(navArgument("gesture") { type = NavType.StringType }, navArgument("home") { type = NavType.BoolType; defaultValue = false }, navArgument("feed") { type = NavType.BoolType; defaultValue = false })
                     else -> emptyList()
                 },
             ) { entry ->
@@ -246,7 +246,7 @@ fun LauncherSettingsScreen(
                     SettingsPage.Homepage -> com.galaxyrio.gracelauncher.ui.overlays.HomepageEditorScreen(
                         uiState, actions, actions.toggleFavorite, actions.reorderFavorites, onDone = back)
                     SettingsPage.AppList -> com.galaxyrio.gracelauncher.ui.overlays.AppListEditorScreen(uiState, actions, back)
-                    SettingsPage.FeedScreen -> SettingsPlaceholder(stringResource(R.string.settings_feed_screen), "feed_screen_settings", back)
+                    SettingsPage.FeedScreen -> FeedSettingsPage(uiState, actions, back, navigate)
                     SettingsPage.StatusScreen -> SettingsPlaceholder(stringResource(R.string.settings_status_screen), "status_screen_settings", back)
                     SettingsPage.Clock -> ClockSettings(uiState, actions, back) { navigate(SettingsPage.ClockStyle) }
                     SettingsPage.Search -> SearchSettingsScreen(uiState, actions, back, navigate)
@@ -268,37 +268,43 @@ fun LauncherSettingsScreen(
                     SettingsPage.GraceAction -> {
                         val gesture = GraceButtonGesture.entries.firstOrNull { it.name == entry.arguments?.getString("gesture") } ?: GraceButtonGesture.Tap
                         val home = entry.arguments?.getBoolean("home") == true
-                        GraceButtonActionSettings(gesture, uiState, actions, back, home) { action ->
+                        val onFeed = entry.arguments?.getBoolean("feed") == true
+                        GraceButtonActionSettings(gesture, uiState, actions, back, home, onFeed) { action ->
                             val destination = when (action) {
                                 GraceButtonAction.Folder -> SettingsPage.GraceFolder
                                 GraceButtonAction.Shortcut -> SettingsPage.GraceShortcut
                                 else -> SettingsPage.GraceApp
                             }
-                            if (isCurrent()) navController.navigate("${destination.name}/${gesture.name}?home=$home") { launchSingleTop = true }
+                            if (isCurrent()) navController.navigate("${destination.name}/${gesture.name}?home=$home&feed=$onFeed") { launchSingleTop = true }
                         }
+                    }
+                    SettingsPage.FeedGraceButton -> FeedGraceButtonSettingsScreen(uiState, actions, back) { gesture ->
+                        if (isCurrent()) navController.navigate("GraceAction/${gesture.name}?home=false&feed=true") { launchSingleTop = true }
                     }
                     SettingsPage.GraceApp -> {
                         val gesture = GraceButtonGesture.entries.firstOrNull { it.name == entry.arguments?.getString("gesture") } ?: GraceButtonGesture.Tap
                         val home = entry.arguments?.getBoolean("home") == true
-                        val target = uiState.settings.gestureSettings(home).target(gesture)
+                        val onFeed = entry.arguments?.getBoolean("feed") == true
+                        val target = uiState.settings.graceTarget(home, onFeed, gesture)
                         AppSelectionSettings(uiState, actions, back, title = stringResource(R.string.grace_button_open_app),
                             tag = "grace_button_app", selectedKey = target.itemKey.takeIf { target.action == GraceButtonAction.App }, excludeOwnApp = false,
                             onSelect = { key -> if (isCurrent() && key != null) {
-                                actions.updateSettings { it.withGestureSettings(home) { settings -> settings.withTarget(gesture, GraceButtonTarget(GraceButtonAction.App, key)) } }
+                                actions.updateSettings { it.withGraceTarget(home, onFeed, gesture, GraceButtonTarget(GraceButtonAction.App, key)) }
                                 back()
                             } })
                     }
                     SettingsPage.GraceFolder -> {
                         val gesture = GraceButtonGesture.entries.firstOrNull { it.name == entry.arguments?.getString("gesture") } ?: GraceButtonGesture.Tap
                         val home = entry.arguments?.getBoolean("home") == true
-                        val target = uiState.settings.gestureSettings(home).target(gesture)
+                        val onFeed = entry.arguments?.getBoolean("feed") == true
+                        val target = uiState.settings.graceTarget(home, onFeed, gesture)
                         val selectedFolder = uiState.folders.firstOrNull { target.action == GraceButtonAction.Folder && it.key == target.itemKey }
                         FolderSettings(uiState, actions, back, selectedIds = setOfNotNull(selectedFolder?.id), singleChoice = true,
                             onToggle = { id ->
                                 val folder = uiState.folders.firstOrNull { it.id == id }
                                 if (isCurrent() && folder != null) {
-                                    actions.updateSettings { it.withGestureSettings(home) { settings -> settings.withTarget(gesture,
-                                        GraceButtonTarget(GraceButtonAction.Folder, folder.key)) } }
+                                    actions.updateSettings { it.withGraceTarget(home, onFeed, gesture,
+                                        GraceButtonTarget(GraceButtonAction.Folder, folder.key)) }
                                     back()
                                 }
                             },
@@ -307,7 +313,8 @@ fun LauncherSettingsScreen(
                     SettingsPage.GraceShortcut -> {
                         val gesture = GraceButtonGesture.entries.firstOrNull { it.name == entry.arguments?.getString("gesture") } ?: GraceButtonGesture.Tap
                         val home = entry.arguments?.getBoolean("home") == true
-                        val target = uiState.settings.gestureSettings(home).target(gesture)
+                        val onFeed = entry.arguments?.getBoolean("feed") == true
+                        val target = uiState.settings.graceTarget(home, onFeed, gesture)
                         val pickerScope = rememberCoroutineScope()
                         var saving by remember { mutableStateOf(false) }
                         ShortcutPickerScreen(uiState, actions, setOfNotNull(target.itemKey.takeIf { target.action == GraceButtonAction.Shortcut }),
@@ -316,8 +323,8 @@ fun LauncherSettingsScreen(
                                 pickerScope.launch {
                                     try {
                                         if (actions.rememberShortcut(app) && isCurrent()) {
-                                            actions.updateSettings { it.withGestureSettings(home) { settings -> settings.withTarget(gesture,
-                                                GraceButtonTarget(GraceButtonAction.Shortcut, app.key)) } }
+                                            actions.updateSettings { it.withGraceTarget(home, onFeed, gesture,
+                                                GraceButtonTarget(GraceButtonAction.Shortcut, app.key)) }
                                             back()
                                         }
                                     } finally { saving = false }

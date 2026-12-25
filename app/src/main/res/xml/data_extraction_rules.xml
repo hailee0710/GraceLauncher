@@ -5,10 +5,8 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <!-- The Reddit feed session is a credential; never back it up. -->
+        <exclude domain="sharedpref" path="reddit_session.xml"/>
     </cloud-backup>
     <!--
     <device-transfer>

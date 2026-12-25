@@ -19,6 +19,7 @@ import java.util.zip.ZipOutputStream
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -139,6 +140,30 @@ class LauncherBackupRoundTripTest {
         ))
         assertThrows(LauncherBackupException::class.java) { restore(archive) }
         kotlinx.coroutines.runBlocking { assertEquals(listOf("keep.me/Main"), database.settingsDao().readHiddenApps()) }
+    }
+
+    @Test fun restoresAnOlderDatabaseVersionByKeepingDefaultsForNewColumns() {
+        val dao = database.settingsDao()
+        kotlinx.coroutines.runBlocking { dao.saveSettings(settings(themeColor = 7)) }
+        context.getSharedPreferences(prefsName, Context.MODE_PRIVATE).edit().putString("text", "old").commit()
+        val entries = archiveEntries(exportBytes()).toMutableMap()
+        val manifest = JSONObject(String(entries.getValue("manifest.json")))
+            .put("databaseVersion", database.openHelper.readableDatabase.version - 1)
+        entries["manifest.json"] = manifest.toString().toByteArray()
+        // Simulate the previous schema: its launcher_settings row has no feed column.
+        val databaseJson = JSONObject(String(entries.getValue("database.json")))
+        databaseJson.getJSONArray("launcher_settings").getJSONObject(0).remove("feedJson")
+        entries["database.json"] = databaseJson.toString().toByteArray()
+        kotlinx.coroutines.runBlocking { dao.saveSettings(settings(themeColor = 2)) }
+
+        restore(zipOf(entries))
+
+        kotlinx.coroutines.runBlocking {
+            val restored = dao.readSettings()!!
+            assertEquals(7, restored.themeColor)
+            assertNull(restored.feedJson)
+        }
+        assertEquals("old", context.getSharedPreferences(prefsName, Context.MODE_PRIVATE).getString("text", null))
     }
 
     @Test fun unknownColumnRejectsTheWholeRestoreBeforeAnyWrite() {
