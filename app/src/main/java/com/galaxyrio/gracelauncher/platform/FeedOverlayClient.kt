@@ -8,7 +8,9 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.Process
 import android.os.RemoteException
 import android.util.Log
@@ -41,6 +43,8 @@ class FeedOverlayClient(context: Context) {
     /** The provider settled itself (for example after back inside the feed). */
     var onOverlayScrollChanged: ((Float) -> Unit)? = null
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     private var activity: Activity? = null
     private var overlay: ILauncherOverlay? = null
     private var bound = false
@@ -50,7 +54,8 @@ class FeedOverlayClient(context: Context) {
 
     private val callback = object : ILauncherOverlayCallback.Stub() {
         override fun overlayScrollChanged(progress: Float) {
-            onOverlayScrollChanged?.invoke(progress)
+            // AIDL callbacks arrive on a binder thread; Compose pager state belongs to main.
+            mainHandler.post { onOverlayScrollChanged?.invoke(progress) }
         }
 
         override fun overlayStatusChanged(status: Int) {

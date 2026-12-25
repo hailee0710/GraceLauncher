@@ -1357,6 +1357,9 @@ internal fun LauncherScreen(
     }
     // Relay the swipe between HOME and the feed page. Launcher3's progress is 1 when the
     // feed is fully open and 0 when HOME is visible; widget pages keep it closed.
+    // Set while the provider's own progress drives the pager back to HOME, so the relay
+    // does not echo that motion to the provider mid-gesture.
+    var overlayDrivenScroll by remember { mutableStateOf(false) }
     LaunchedEffect(feedPageEnabled, feedOverlay, useWebFeed) {
         if (!feedPageEnabled || useWebFeed) return@LaunchedEffect
         var scrolling = false
@@ -1364,7 +1367,7 @@ internal fun LauncherScreen(
             Triple(homePager.currentPage, homePager.currentPageOffsetFraction, homePager.isScrollInProgress)
         }.collect { (page, offset, inProgress) ->
             val progress = pages.progress(page, offset)
-            if (inProgress && progress > 0f && !scrolling) {
+            if (inProgress && progress > 0f && !scrolling && !overlayDrivenScroll) {
                 scrolling = true
                 feedOverlay.startScroll()
             }
@@ -1379,11 +1382,22 @@ internal fun LauncherScreen(
     }
     val latestPages by rememberUpdatedState(pages)
     DisposableEffect(feedOverlay) {
-        // The provider can settle itself (back inside the feed); follow it while idle.
+        // The provider can drag its overlay back toward HOME (or settle itself after
+        // back inside the feed). Once it passes halfway to HOME, bring the pager home;
+        // the provider's window owns the touch while the feed is open, so the feed page
+        // cannot receive the swipe directly.
         feedOverlay.onOverlayScrollChanged = { progress ->
-            if (!homePager.isScrollInProgress) {
-                val target = if (progress > 0.5f) latestPages.feedIndex ?: latestPages.homeIndex else latestPages.homeIndex
-                if (target != homePager.currentPage) pageScope.launch { homePager.animateScrollToPage(target) }
+            if (progress < 0.5f && !overlayDrivenScroll && !homePager.isScrollInProgress &&
+                latestPages.isFeed(homePager.settledPage)
+            ) {
+                overlayDrivenScroll = true
+                pageScope.launch {
+                    try {
+                        homePager.animateScrollToPage(latestPages.homeIndex)
+                    } finally {
+                        overlayDrivenScroll = false
+                    }
+                }
             }
         }
         onDispose { feedOverlay.onOverlayScrollChanged = null }
@@ -1454,8 +1468,9 @@ internal fun LauncherScreen(
             }
         }
         CompositionLocalProvider(LocalHomeAnimationTarget provides true, LocalNotificationShadeBlur provides shadeBlur.takeUnless { drawerOpen }) {
+          val returningFromFeed = feedPageEnabled && pages.isFeed(homePager.settledPage)
           val pagerScrollEnabled = homeEnabled && when {
-              pages.isHome(homePager.currentPage) ->
+              pages.isHome(homePager.currentPage) && !returningFromFeed ->
                   (feedPageEnabled && feedSettings.swipeToOpen) || (widgetPageEnabled && uiState.settings.widgetScreen.swipeToOpen)
               else -> true
           } && !drawerOpen && overlay == null && !editingHome && !editingWidgetScreen && !editingHomeContent &&
@@ -1558,6 +1573,11 @@ internal fun LauncherScreen(
                 },
                 redditReadMode = feedSettings.redditReadMode,
                 redditHeaderTextScale = feedSettings.redditHeaderTextSizePercent / 100f,
+                onSwipeHome = {
+                    if (!homePager.isScrollInProgress && pages.isFeed(homePager.currentPage)) {
+                        pageScope.launch { homePager.animateScrollToPage(pages.homeIndex) }
+                    }
+                },
             )
            }
            }

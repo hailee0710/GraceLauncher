@@ -6,7 +6,9 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.util.Log
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.webkit.CookieManager
@@ -38,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +55,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.galaxyrio.gracelauncher.R
 import org.json.JSONObject
+import kotlin.math.abs
 
 private const val FeedDiscoverUrl = "https://www.google.com"
 private const val FeedWebTag = "GraceFeed"
@@ -66,11 +70,99 @@ internal fun clearFeedWebSignIn() {
 }
 
 /**
+ * True when [dx]/[dy] (screen pixels from the touch down) form a horizontal swipe
+ * toward the HOME page: leftwards in LTR because the feed is left of HOME, and the
+ * mirrored direction in RTL.
+ */
+internal fun isFeedSwipeTowardHome(dx: Float, dy: Float, rtl: Boolean, slop: Float): Boolean {
+    val towardHome = if (rtl) dx else -dx
+    return towardHome >= slop && towardHome > abs(dy) * 1.2f
+}
+
+/**
+ * WebView that hands back horizontal drags toward HOME instead of swallowing them.
+ * The launcher pager cannot see touches that land inside the embedded WebView.
+ */
+private class SwipeHomeWebView(context: Context) : WebView(context) {
+    var onSwipeToHome: (() -> Unit)? = null
+    private val swipeSlop = ViewConfiguration.get(context).scaledPagingTouchSlop.toFloat()
+    private val rtl get() = layoutDirection == View.LAYOUT_DIRECTION_RTL
+    private var tracking = false
+    private var intercepting = false
+    private var activePointerId = MotionEvent.INVALID_POINTER_ID
+    private var downX = 0f
+    private var downY = 0f
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                tracking = true
+                intercepting = false
+                activePointerId = ev.getPointerId(0)
+                downX = ev.getX(0)
+                downY = ev.getY(0)
+            }
+            MotionEvent.ACTION_MOVE -> if (tracking && !intercepting) {
+                val index = ev.findPointerIndex(activePointerId)
+                if (index < 0) {
+                    tracking = false
+                } else {
+                    val dx = ev.getX(index) - downX
+                    val dy = ev.getY(index) - downY
+                    if (isFeedSwipeTowardHome(dx, dy, rtl, swipeSlop)) {
+                        intercepting = true
+                        return true
+                    }
+                    // A deliberate drag in another direction belongs to the WebView.
+                    if (abs(dx) > swipeSlop && abs(dx) > abs(dy) ||
+                        abs(dy) > swipeSlop && abs(dy) > abs(dx)
+                    ) tracking = false
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                tracking = false
+                activePointerId = MotionEvent.INVALID_POINTER_ID
+            }
+        }
+        return super.onInterceptTouchEvent(ev)
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (!intercepting) return super.onTouchEvent(ev)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_UP -> {
+                val index = ev.findPointerIndex(activePointerId).let { if (it < 0) 0 else it }
+                val dx = ev.getX(index) - downX
+                val dy = ev.getY(index) - downY
+                intercepting = false
+                tracking = false
+                activePointerId = MotionEvent.INVALID_POINTER_ID
+                if (isFeedSwipeTowardHome(dx, dy, rtl, swipeSlop)) onSwipeToHome?.invoke()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                intercepting = false
+                tracking = false
+                activePointerId = MotionEvent.INVALID_POINTER_ID
+                return true
+            }
+        }
+        return true
+    }
+}
+
+/**
  * The built-in companion for devices where the Google app refuses third-party launchers.
  * It renders Google's mobile web Discover in a WebView; the user signs in once inside it.
  */
 @Composable
-internal fun FeedWebView(darkTheme: Boolean, reloadRequest: Int, modifier: Modifier = Modifier) {
+internal fun FeedWebView(
+    darkTheme: Boolean,
+    reloadRequest: Int,
+    modifier: Modifier = Modifier,
+    /** Invoked when the user swipes the web page toward HOME. */
+    onSwipeToHome: () -> Unit = {},
+) {
     val context = LocalContext.current
     val loadMoreLabel = stringResource(R.string.feed_load_more)
     var refreshing by remember { mutableStateOf(false) }
@@ -78,6 +170,7 @@ internal fun FeedWebView(darkTheme: Boolean, reloadRequest: Int, modifier: Modif
     var failed by remember { mutableStateOf(false) }
     var sessionChecked by remember { mutableStateOf(false) }
     var hasSession by remember { mutableStateOf(false) }
+    val swipeHomeState = rememberUpdatedState(onSwipeToHome)
     val controller = remember(context, darkTheme, loadMoreLabel) {
         FeedWebController(
             context = context,
@@ -94,6 +187,7 @@ internal fun FeedWebView(darkTheme: Boolean, reloadRequest: Int, modifier: Modif
                 sessionChecked = true
                 hasSession = session
             },
+            onSwipeToHome = { swipeHomeState.value() },
         )
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -183,6 +277,7 @@ private class FeedWebController(
     private val loadMoreLabel: String,
     private val onLoadingChanged: (Boolean) -> Unit,
     private val onLoadFinished: (success: Boolean, hasSession: Boolean) -> Unit,
+    onSwipeToHome: () -> Unit,
 ) {
     private val appContext = context.applicationContext
     private val discoverScript by lazy {
@@ -192,7 +287,7 @@ private class FeedWebController(
     private var destroyed = false
     private var mainFrameFailed = false
     private val discoverCheckRunnable = Runnable { checkDiscoverCards() }
-    val webView: WebView = WebView(context)
+    val webView: WebView = SwipeHomeWebView(context).also { it.onSwipeToHome = onSwipeToHome }
 
     init {
         configure()

@@ -114,6 +114,8 @@ internal fun FeedPage(
     onRedditSortChange: (com.galaxyrio.gracelauncher.data.RedditSort) -> Unit = {},
     redditReadMode: com.galaxyrio.gracelauncher.data.RedditReadMode = com.galaxyrio.gracelauncher.data.RedditReadMode.Show,
     redditHeaderTextScale: Float = 1.25f,
+    /** Swipe on the feed page toward HOME (used by the web feed WebView). */
+    onSwipeHome: () -> Unit = {},
 ) {
     val backgroundColor = when (background) {
         FeedBackground.Theme -> null
@@ -142,7 +144,8 @@ internal fun FeedPage(
         return@Box
     }
     if (useWebFeed(source, state, autoFallback)) {
-        FeedWebView(darkTheme = darkTheme, reloadRequest = reloadRequest + refreshRequest, modifier = contentModifier)
+        FeedWebView(darkTheme = darkTheme, reloadRequest = reloadRequest + refreshRequest,
+            onSwipeToHome = onSwipeHome, modifier = contentModifier)
         return@Box
     }
     Column(contentModifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.Center,
